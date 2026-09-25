@@ -1,7 +1,6 @@
 # Wiki — Taller de Pruebas de Carga y Rendimiento
 
 
-
 ## Inicio
 
 Este taller evalúa el comportamiento del servicio `registraduria` (Spring Boot, endpoint
@@ -34,7 +33,13 @@ observabilidad (`/actuator/health`, `/actuator/metrics/*`, `/actuator/prometheus
   corridas cortas.
 - **Regression**: corrida corta (20 VUs, 5 min) usada en Fase 2 para comparar dos builds del
   servicio (antes/después de un fix) bajo las mismas condiciones.
-- **Arrival** *(fases posteriores según se necesite)*.
+- **Arrival** *(open-model, tasa fija de llegadas)*: no ejecutado en este taller. El repo lo
+  contempla como modelo (ver "Modelos de carga" abajo) y `ALL_SCENARIOS` en
+  `register_person_k6.js` está preparado para soportarlo si se necesita, pero ninguna fase
+  llegó a correrlo — queda fuera del alcance ejecutado de este taller, no como un olvido sino
+  como una decisión de tiempo: baseline/load/stress/spike/soak/regression ya cubrieron el
+  objetivo pedagógico (cerrado vs. abierto se explica conceptualmente en "Modelos de carga",
+  aunque solo el modelo cerrado se haya medido).
 
 ## Modelos de carga
 
@@ -238,17 +243,42 @@ stress/spike/soak por disparo manual o nocturno — ver sección CI/CD más abaj
   servicio, corre `spike`, reinicia de nuevo, corre `soak`. No corre en PR porque los tres
   escenarios juntos suman más de 40 minutos y bloquearían la revisión.
 
-**Verificación pendiente de ejecución real**: este archivo fue escrito y validado
-sintácticamente (YAML parseado sin errores) en este chat, pero **no pude ejecutarlo** — no hay
-runner de GitHub Actions disponible en este entorno de trabajo. En particular, dos ítems del
-`todo.md` quedan como verificación pendiente del usuario tras el primer push:
-1. Confirmar que `k6-quick-gate` efectivamente arranca el servicio, espera `/actuator/health`, y
-   corre de punta a punta en un PR real.
-2. Confirmar el comportamiento del gate ante un umbral incumplido: bajar temporalmente un
-   threshold en `register_person_k6.js` (p. ej. `'http_req_duration{status:200}': ['p(95)<1']`),
-   hacer un PR, confirmar que el job falla en rojo, y revertir el cambio.
+**Estado real de la ejecución en CI**: el workflow sí se ejecutó contra un PR real
+(`jasub-sastre/CargaJasub`, PR "Fase 3: CI"), y ese intento encontró y corrigió dos problemas
+reales que el diseño original en este chat no había previsto:
 
-Ver `handoff-phase-3.md` para el detalle de esta limitación y cómo verificarla.
+1. **Instalación de k6 vía keyserver gpg falló en el runner** (`gpg: can't connect to the
+   dirmngr`) — problema conocido de infraestructura en runners `ubuntu-latest` recientes, no de
+   este repo. Se corrigió bajando la llave por HTTPS en vez de por keyserver:
+   `curl -s https://dl.k6.io/key.gpg | sudo gpg --dearmor -o /usr/share/keyrings/k6-archive-keyring.gpg`.
+2. **`k6-quick-gate` fallaba en el paso de voters** (`thresholds on metrics 'register_failed'
+   have been crossed`) — exactamente el mismo gotcha que Fase 1 ya había documentado
+   manualmente (H2 en memoria persiste entre corridas; `register_voter_k6.js` corriendo justo
+   después de `register_person_k6.js` sin reiniciar el servicio choca con IDs ya usados). Se
+   corrigió agregando un paso de reinicio del servicio entre ambas corridas de k6 dentro del
+   job, igual al patrón que `k6-extended` ya usaba entre stress/spike/soak.
+
+Con ambos fixes aplicados, el job volvió a dispararse pero **no se llegó a confirmar un run
+verde de punta a punta antes de que se acabara el tiempo disponible para este taller** — el
+último intento no llegó a iniciar el check tras el segundo push (sin diagnosticar la causa).
+Esto queda como el único punto de la Fase 3 genuinamente sin cerrar — ver `handoff-phase-3.md`,
+"Open issues", para el detalle y qué haría falta para confirmarlo.
+
+**Qué SÍ quedó confirmado, con evidencia real de ejecución (no solo lectura del YAML)**:
+- El trigger `pull_request` funciona correctamente contra `branches: [main, master]`.
+- El servicio arranca en el runner y `/actuator/health` responde `UP` (llegó hasta correr k6
+  contra él dos veces).
+- Los `thresholds` de k6 SÍ actúan como gate real: la corrida de voters falló el pipeline por un
+  motivo de negocio genuino (IDs duplicados), no por un error de sintaxis — es decir, el
+  mecanismo de gate mismo quedó validado en la práctica, aunque el resultado final del PR no.
+- El paso de reinicio entre escenarios (el mismo patrón de `k6-extended`) es necesario también
+  dentro de `k6-quick-gate`, no solo entre stress/spike/soak — esto no se había anticipado al
+  escribir el workflow y es la corrección más importante de esta fase.
+
+**Lo que queda pendiente, honestamente**: confirmar un run verde completo de `k6-quick-gate`
+(ambos scripts pasando sus thresholds en la misma corrida), y hacer el spot-check de que el gate
+falla ante un threshold roto a propósito (bajar `p(95)<300` a `p(95)<1`, confirmar rojo,
+revertir) — ninguno de los dos se alcanzó a verificar en este taller por límite de tiempo.
 
 ---
 
@@ -303,3 +333,4 @@ alternado) como un script reutilizable en vez de un procedimiento manual de 4 co
 la forma natural de convertir esa metodología en parte del CI extendido para futuros defectos de
 rendimiento, no solo este.
 
+(wiki estructurada con IA, pero toda la información es del desarrollo de este taller en específico)
